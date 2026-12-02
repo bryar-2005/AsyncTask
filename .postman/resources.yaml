@@ -1,0 +1,13 @@
+# Use this workspace to collaborate
+workspace:
+  id: ed631ae4-e30c-4f8f-80b2-29dc1c23f4e9
+
+cloudResources:
+  collections:
+    ../postman/collections/AsyncTask REST API: ee269a6d-ecad-4e91-b392-ea0a1990761e
+
+# All resources in the `postman/` folder are automatically registered in Local View.
+# Point to additional files outside the `postman/` folder to register them individually. Example:
+#localResources:
+#  collections:
+#    - ../tests/E2E Test Collection/

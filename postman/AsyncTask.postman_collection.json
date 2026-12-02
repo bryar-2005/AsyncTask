@@ -1,0 +1,126 @@
+{
+  "info": {
+    "name": "AsyncTask REST API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://127.0.0.1:8000"
+    },
+    {
+      "key": "report_id",
+      "value": "1"
+    }
+  ],
+  "item": [
+    {
+      "name": "Phase 1 - API health",
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Accept", "value": "application/json" }
+        ],
+        "url": "{{base_url}}/api/v1/health"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200 OK', function () { pm.response.to.have.status(200); });",
+              "pm.test('Service reports healthy', function () {",
+              "    pm.expect(pm.response.json()).to.eql({ success: true, message: 'AsyncTask API is running.' });",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Create report (Queue PDF job)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Accept", "value": "application/json" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{}"
+        },
+        "url": "{{base_url}}/api/v1/reports"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 202 Accepted', function () { pm.response.to.have.status(202); });",
+              "const json = pm.response.json();",
+              "pm.test('Report queued as pending', function () {",
+              "    pm.expect(json.success).to.eql(true);",
+              "    pm.expect(json.data.status).to.eql('pending');",
+              "});",
+              "if (json.data && json.data.id) {",
+              "    pm.collectionVariables.set('report_id', String(json.data.id));",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Get report status",
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Accept", "value": "application/json" }
+        ],
+        "url": "{{base_url}}/api/v1/reports/{{report_id}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200 OK', function () { pm.response.to.have.status(200); });",
+              "pm.test('Returns report status', function () {",
+              "    const json = pm.response.json();",
+              "    pm.expect(json.success).to.eql(true);",
+              "    pm.expect(json.data.id).to.not.be.undefined;",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Download report PDF",
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Accept", "value": "application/pdf" }
+        ],
+        "url": "{{base_url}}/api/v1/reports/{{report_id}}/download"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200 OK', function () { pm.response.to.have.status(200); });",
+              "pm.test('Content-Type is PDF', function () {",
+              "    pm.response.to.have.header('Content-Type', 'application/pdf');",
+              "});"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

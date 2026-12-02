@@ -1,0 +1,14 @@
+$kind: http-request
+url: "{{base_url}}/api/v1/health"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('HTTP 200 OK', function () { pm.response.to.have.status(200); });
+      pm.test('Service reports healthy', function () {
+          pm.expect(pm.response.json()).to.eql({ success: true, message: 'AsyncTask API is running.' });
+      });
+    language: text/javascript
+order: 1000
