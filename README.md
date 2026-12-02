@@ -1,62 +1,67 @@
-﻿# AsyncTask
+# AsyncTask
 
-AsyncTask is a Laravel 12 university mini project by Bryar Pshtewan Ubed for the Information System Engineering department at Erbil Polytechnic University. It will demonstrate how a database-backed Laravel queue lets an API accept a PDF request while a separate worker generates the file.
+AsyncTask is a Laravel 12 university mini project by Bryar Pshtewan Ubed for the Information System Engineering department at Erbil Polytechnic University. It demonstrates how a database-backed Laravel queue lets a REST API accept a PDF report request immediately while a separate background worker generates the file.
 
 ## Project overview
 
 | Item | Value |
 | --- | --- |
 | Project name | AsyncTask — Document Processing REST API Using Laravel Queues |
-| Purpose | Demonstrate background PDF report generation with Laravel database queues |
-| Laravel | 12.x |
+| Purpose | Demonstrate asynchronous background PDF report generation with Laravel database queues |
+| Laravel | 12.x (`laravel/framework: ^12.0`) |
 | PHP | 8.2 or newer (`composer.json` requires `^8.2`) |
-| Database | MySQL, database name `async_task_db` |
+| Database | MySQL (`async_task_db`) |
 | Queue driver | `database` (`QUEUE_CONNECTION=database`) |
-| Expected location | `C:\xampp\htdocs\AsyncTask` |
 
-## Current development progress
+## Implemented features
 
 | Item | Status |
 | --- | --- |
 | Laravel 12 project, API routes, health endpoint (`GET /api/v1/health`) | Done |
 | MySQL and database queue configuration (`jobs`, `job_batches`, `failed_jobs` tables) | Done |
 | `reports` migration and `Report` model | Done |
-| Postman collection with the health request | Done |
-| `ReportController` and the three report API endpoints | Not started |
-| `GenerateReportJob` queued job | Not started |
-| PDF generation | Not started |
-| Report status updates by the worker (`pending` → `processing` → `completed` / `failed`) | Not started |
-| Postman requests for the report endpoints | Not started |
+| `ReportController` and report API endpoints (`POST`, `GET`, `download`) | Done |
+| `GenerateReportJob` queued job (`$tries = 3`) | Done |
+| PDF 1.4 generation stored on the `local` filesystem disk | Done |
+| Worker status updates (`pending` -> `processing` -> `completed` / `failed`) | Done |
+| Postman collection for health and all report endpoints | Done |
+| Feature tests (`HealthTest`, `ReportTest`) | Done |
 
-## Phase 1 — Environment and API setup
+## How it works
 
-This phase gives the project a working health route and prepares a MySQL database for the queue tables. The project is expected to live in `C:\xampp\htdocs\AsyncTask`.
+1. A client sends `POST /api/v1/reports`.
+2. [`ReportController::store`](app/Http/Controllers/Api/V1/ReportController.php) creates a record in `reports` with `status = pending`, dispatches [`GenerateReportJob`](app/Jobs/GenerateReportJob.php) to the `jobs` table, and returns `202 Accepted`.
+3. A background worker (`php artisan queue:work`) picks up the job, updates `status` to `processing`, builds a valid PDF 1.4 document, and saves it via `Storage::disk('local')` at `reports/report-{id}.pdf` (under `storage/app/private/reports/`).
+4. On success, the worker sets `status` to `completed` and populates `file_path`. If an exception occurs (or the job fails after 3 attempts), `status` is set to `failed` and `error_message` records the reason.
+5. The client polls `GET /api/v1/reports/{report}` until `status` is `completed`, then downloads the file from `GET /api/v1/reports/{report}/download`.
 
-### Check PowerShell's PHP and Composer
+## Setup and installation
 
-Run these commands in PowerShell from the project directory. If XAMPP is installed elsewhere, substitute its PHP directory on the first line. Changing PATH this way affects only the current PowerShell session.
+### 1. Check PHP and Composer (Windows / XAMPP example)
+
+Run these commands in PowerShell from the project root directory. If PHP/XAMPP is installed elsewhere, adjust the path accordingly.
 
 ```powershell
-Set-Location 'C:\xampp\htdocs\AsyncTask'
 $env:Path = 'C:\xampp\php;' + $env:Path
 Get-Command php | Select-Object Source
 php -v
-php --ini
 php -m | Select-String 'pdo_mysql'
 composer --version
 ```
 
-Expect PHP 8.2.x from the XAMPP PHP directory and a listed `pdo_mysql` extension. Composer resolves the locked dependencies for PHP 8.2.
+Expect PHP 8.2+ with the `pdo_mysql` extension enabled.
 
-### Create the MySQL database
+### 2. Create the MySQL database
 
-Start the database server before running this command. If the client is installed elsewhere, use the full path to its `mysql.exe`. Enter the configured root password at the prompt, or press Enter if the password is blank.
+Start MySQL, then create `async_task_db`:
 
 ```powershell
 & 'C:\xampp\mysql\bin\mysql.exe' --host=127.0.0.1 --port=3306 --user=root --password --execute="CREATE DATABASE IF NOT EXISTS async_task_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
 ```
 
-In the project directory, install the dependencies and prepare Laravel's local configuration. The `.env` file is private to your machine and is not committed to Git; only `.env.example` (placeholder values) is. Open `.env` in the editor and set `DB_PASSWORD` if your database uses a password. The application uses these values:
+### 3. Configure environment and dependencies
+
+Copy `.env.example` to `.env` if it does not exist yet (`.env` is gitignored and never committed). In `.env`, uncomment and configure the MySQL `DB_*` settings and verify `QUEUE_CONNECTION=database`:
 
 ```dotenv
 DB_CONNECTION=mysql
@@ -69,7 +74,7 @@ DB_PASSWORD=
 QUEUE_CONNECTION=database
 ```
 
-The `vendor/` directory is also not committed. Always recreate it with `composer install`. Laravel's default migration already creates `jobs`, `job_batches`, and `failed_jobs`.
+Install Composer dependencies, generate the application key, and run migrations:
 
 ```powershell
 composer install
@@ -81,20 +86,42 @@ php artisan migrate:status
 php artisan route:list --path=api/v1
 ```
 
-`key:generate` creates the key used by Laravel's encryption services. Run it only on initial setup for a fresh local `.env`. `migrate` applies the schema, and `migrate:status` should show `Ran` for the queue migration. `route:list` should list `GET|HEAD api/v1/health`.
+`migrate:status` should show `Ran` for all migrations (including `0001_01_01_000002_create_jobs_table` and `2026_11_24_210000_create_reports_table`), and `route:list` should display the four `/api/v1` routes.
 
-If Laravel reports `SQLSTATE[HY000] [2002]` with a refused connection, check whether the database server is running and whether `.env` has its actual port. You can check the configured default port from PowerShell with `Test-NetConnection 127.0.0.1 -Port 3306`.
+> If Laravel reports `SQLSTATE[HY000] [2002]`, verify that MySQL is running and that `DB_HOST` / `DB_PORT` in `.env` match your MySQL server (you can test connectivity in PowerShell with `Test-NetConnection 127.0.0.1 -Port 3306`).
 
-### Verify the health route in Postman
+## Running the API and queue worker
 
-From the project directory, start the server and leave the terminal open.
+Start the API server in one terminal:
 
 ```powershell
 php artisan serve --host=127.0.0.1 --port=8000
 ```
 
-Import `postman/AsyncTask.postman_collection.json`, open **Phase 1 - API health**, and click **Send**. Expect HTTP 200, two passing Postman assertions, and this body:
+Start the queue worker in a second terminal:
 
+```powershell
+php artisan queue:work
+```
+
+Without a running worker, dispatched jobs remain in the `jobs` table with `pending` status. Restart `queue:work` (`Ctrl+C`, then run it again) whenever you modify job code, as workers cache loaded classes in memory.
+
+> Tip: [`GenerateReportJob`](app/Jobs/GenerateReportJob.php#L35) includes a commented `// sleep(5);` line that you can uncomment during a live demo to observe the `pending` -> `processing` -> `completed` transition.
+
+## API endpoints
+
+All API routes are defined in [routes/api.php](routes/api.php) and registered under `/api` in [bootstrap/app.php](bootstrap/app.php).
+
+| Method | Endpoint | Description | Responses |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/health` | Health check for the API | `200 OK` |
+| `POST` | `/api/v1/reports` | Create a report record (`pending`) and queue PDF generation | `202 Accepted` |
+| `GET` | `/api/v1/reports/{report}` | Fetch report status (`pending`, `processing`, `completed`, `failed`) and metadata | `200 OK`, `404 Not Found` |
+| `GET` | `/api/v1/reports/{report}/download` | Download the generated PDF file | `200 OK` (`application/pdf`), `409 Conflict` (not ready), `404 Not Found` |
+
+### Example responses
+
+**`GET /api/v1/health`** (`200 OK`):
 ```json
 {
   "success": true,
@@ -102,52 +129,63 @@ Import `postman/AsyncTask.postman_collection.json`, open **Phase 1 - API health*
 }
 ```
 
-Laravel's `install:api` command registered [routes/api.php](routes/api.php) in [bootstrap/app.php](bootstrap/app.php). Laravel adds the `/api` prefix when it loads that file. The route adds the `/v1` version and returns a JSON response. This endpoint checks the HTTP application. Use `php artisan migrate:status` to check the database separately.
+**`POST /api/v1/reports`** (`202 Accepted`):
+```json
+{
+  "success": true,
+  "message": "Report generation queued.",
+  "data": {
+    "id": 1,
+    "status": "pending",
+    "file_path": null,
+    "error_message": null,
+    "created_at": "2026-12-02T18:00:00.000000Z",
+    "updated_at": "2026-12-02T18:00:00.000000Z"
+  }
+}
+```
 
-## Phase 2 — Reports table and model
+**`GET /api/v1/reports/1`** (`200 OK`, after worker finishes):
+```json
+{
+  "success": true,
+  "data": {
+    "id": 1,
+    "status": "completed",
+    "file_path": "reports/report-1.pdf",
+    "error_message": null,
+    "created_at": "2026-12-02T18:00:00.000000Z",
+    "updated_at": "2026-12-02T18:00:01.000000Z"
+  }
+}
+```
 
-The [reports migration](database/migrations/2026_11_24_210000_create_reports_table.php) adds a record that the API can look up throughout the PDF's lifecycle, including after Laravel removes the finished job from `jobs`.
+## Testing
 
-- `id` identifies the report returned to the client.
-- `status` starts at `pending`. The worker will set it to `processing`, `completed`, or `failed` in later phases.
-- `file_path` and `error_message` start empty. They can hold the PDF location or a failure message when applicable.
-- `created_at` and `updated_at` record when the report was created and last changed.
+### Postman
 
-The [Report model](app/Models/Report.php) maps to `reports` by Eloquent convention. Its status constants give the API and job the same names for each state. The model supplies `pending` as soon as a `Report` object is made. The migration also supplies that default for inserts made directly into the table.
+Import [postman/AsyncTask.postman_collection.json](postman/AsyncTask.postman_collection.json) (default `base_url`: `http://127.0.0.1:8000`). The collection includes test scripts for all four endpoints and automatically saves `report_id` when running **Create report (Queue PDF job)**:
 
-With MySQL running and `.env` configured, run these commands in PowerShell from the project directory.
+1. **Phase 1 - API health** (`GET /api/v1/health`)
+2. **Create report (Queue PDF job)** (`POST /api/v1/reports`)
+3. **Get report status** (`GET /api/v1/reports/{{report_id}}`)
+4. **Download report PDF** (`GET /api/v1/reports/{{report_id}}/download`)
+
+### Automated tests (PHPUnit)
+
+The test suite uses SQLite `:memory:` and the `sync` queue driver as configured in [phpunit.xml](phpunit.xml):
 
 ```powershell
-Set-Location 'C:\xampp\htdocs\AsyncTask'
-php artisan migrate
-php artisan migrate:status
-php artisan tinker
+composer test
 ```
 
-`migrate:status` should show `Ran` for `2026_11_24_210000_create_reports_table`. In the Tinker prompt, these lines save one sample row and read it back.
-
-```php
-$report = App\Models\Report::create();
-$report->refresh()->only(['id', 'status', 'file_path', 'error_message']);
-```
-
-Expect a numeric `id`, a `status` of `pending`, and `null` for both `file_path` and `error_message`. The next phase uses the report ID to dispatch its first queue job.
-
-## Running the queue worker
-
-AsyncTask uses the database queue driver, so queued jobs are stored in the `jobs` table and wait there until a worker picks them up. Open a second PowerShell window in `C:\xampp\htdocs\AsyncTask` (leave `php artisan serve` running in the first) and start the worker:
+or:
 
 ```powershell
-php artisan queue:work
+php artisan test
 ```
 
-The queue worker must be running to process queued jobs. Without it, dispatched jobs stay in the `jobs` table and are never executed. Stop the worker with `Ctrl+C`. Restart it after changing job code, because a running worker keeps the old code in memory.
-
-No job is dispatched yet. `GenerateReportJob` is planned for a later phase (see [Current development progress](#current-development-progress)).
-
-## API testing
-
-Use Postman with `postman/AsyncTask.postman_collection.json`. The collection variable `base_url` is `http://127.0.0.1:8000`. Currently the collection contains only the health request (`GET /api/v1/health`). Requests for the report endpoints will be added when those endpoints are implemented.
+Feature tests are located in [tests/Feature/HealthTest.php](tests/Feature/HealthTest.php) and [tests/Feature/ReportTest.php](tests/Feature/ReportTest.php).
 
 ## References
 
